@@ -1,9 +1,16 @@
+/**
+ * 手势识别控制器（仅在开启手势追踪时挂载）
+ * 链路：动态加载本地 MediaPipe 脚本 → 初始化 Hands → react-webcam
+ * 开启摄像头 → 自研帧泵每 ~120ms 送帧 → 识别结果经手势判定后
+ * 通过 onHandUpdate 回传给 App；同时在预览小窗绘制骨架
+ */
 import React, { useEffect, useRef, useState } from 'react';
 import Webcam from 'react-webcam';
 import { Gesture, HandData } from '../types';
 import { Camera, ChevronUp, ChevronDown, Activity } from 'lucide-react';
 
 // We need to declare global types for the locally loaded scripts
+// 本地 script 标签加载的 MediaPipe 库挂到 window 上，补充全局声明
 declare global {
   interface Window {
     Hands: any;
@@ -16,12 +23,14 @@ interface Props {
   showCamera: boolean;
 }
 
+// 需动态加载的本地脚本（位于 public/mediapipe/，构建时原样复制，零网络依赖）
 const MEDIAPIPE_SCRIPTS = [
   'mediapipe/control_utils/control_utils.js',
   'mediapipe/drawing_utils/drawing_utils.js',
   'mediapipe/hands/hands.js',
 ];
 
+// 动态插入 script 并等待加载；若已加载过（按 src 判重）直接 resolve
 const loadScript = (src: string): Promise<void> => {
   return new Promise((resolve, reject) => {
     if (document.querySelector(`script[src="${src}"]`)) {
@@ -38,12 +47,13 @@ const loadScript = (src: string): Promise<void> => {
 };
 
 const HandController: React.FC<Props> = ({ onHandUpdate, showCamera }) => {
-  const webcamRef = useRef<Webcam>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const webcamRef = useRef<Webcam>(null);        // 摄像头视频源
+  const canvasRef = useRef<HTMLCanvasElement>(null); // 骨架绘制叠加层
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [isExpanded, setIsExpanded] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(false); // 预览小窗折叠状态
 
   // Use a ref for hysteresis state to persist across animation frames without re-triggering effects
+  // 捏合滞回（hysteresis）状态的持久化，避免阈值边缘抖动
   const isPinchingRef = useRef(false);
 
   useEffect(() => {
@@ -55,6 +65,7 @@ const HandController: React.FC<Props> = ({ onHandUpdate, showCamera }) => {
     const diag = { frames: 0, results: 0, noHand: 0, sendErrors: 0, lastError: '' };
     (window as any).__gestureDiag = diag;
 
+    // 每帧识别回调：绘制骨架 → 计算手势 → 回传归一化坐标
     const onResults = (results: any) => {
       diag.results++;
       if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) diag.noHand++;
@@ -73,7 +84,7 @@ const HandController: React.FC<Props> = ({ onHandUpdate, showCamera }) => {
           if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
             const landmarks = results.multiHandLandmarks[0];
 
-            // Draw connectors and landmarks
+            // Draw connectors and landmarks（仅在展开预览时可见）
             const drawingUtils = (window as any); // Access drawing utils from global scope if available
             if (drawingUtils.drawConnectors && drawingUtils.drawLandmarks) {
                drawingUtils.drawConnectors(canvasCtx, landmarks, (window as any).HAND_CONNECTIONS, {color: '#00FF00', lineWidth: 2});
@@ -103,7 +114,8 @@ const HandController: React.FC<Props> = ({ onHandUpdate, showCamera }) => {
             const pinchDist = Math.hypot(thumbTip.x - indexTip.x, thumbTip.y - indexTip.y);
 
             // 2. UPDATE STATE WITH HYSTERESIS
-
+            // 捏合采用双阈值滞回：进入 <0.08、退出 >0.15，
+            // 避免手指在单一阈值附近抖动时手势反复切换
             // PINCH STATE
             let isPinching = isPinchingRef.current;
             if (isPinching) {
@@ -114,10 +126,12 @@ const HandController: React.FC<Props> = ({ onHandUpdate, showCamera }) => {
             isPinchingRef.current = isPinching;
 
             // OTHER STATES
+            // 指尖到手腕平均距离：衡量手掌开合程度
             const isOpen = avgTipDist > 0.28;
             const isFist = avgTipDist < 0.16; // Threshold for closed hand
 
             // 3. DETERMINE FINAL GESTURE
+            // 优先级：握拳 > 捏合 > 张开，握拳时即使拇指食指靠近也不触发绽放
             let currentGesture = Gesture.HOVER;
 
             if (isFist) {
@@ -138,6 +152,7 @@ const HandController: React.FC<Props> = ({ onHandUpdate, showCamera }) => {
             // --- GESTURE LOGIC END ---
 
             // Invert X because webcam is mirrored
+            // X 取反：摄像头画面镜像显示，光标需与镜像后的小手一致
             const normalizedX = 1 - indexTip.x;
             const normalizedY = indexTip.y;
 
@@ -162,6 +177,7 @@ const HandController: React.FC<Props> = ({ onHandUpdate, showCamera }) => {
     // 不用 camera_utils 的 Camera：它会再申请一次摄像头并依赖 requestAnimationFrame，
     // 桌面端窗口被遮挡时 rAF 会被浏览器节流/暂停，导致视频有画面但识别永远不跑。
     // setInterval 在可见页面正常触发，且复用现有视频流，不再二次申请摄像头。
+    // 另外用 currentTime 去重（无新帧跳过）+ sending 串行锁（防重入）。
     const startPump = (): Promise<void> => {
       return new Promise((resolve, reject) => {
         const waitVideo = (n: number) => {
@@ -200,6 +216,7 @@ const HandController: React.FC<Props> = ({ onHandUpdate, showCamera }) => {
       });
     };
 
+    // 初始化链路：加载脚本 → 创建 Hands 实例（本地 wasm/模型）→ 启泵
     const loadMediaPipe = async () => {
       try {
         // Load all MediaPipe scripts locally (bundled into public/mediapipe)
@@ -212,6 +229,7 @@ const HandController: React.FC<Props> = ({ onHandUpdate, showCamera }) => {
 
         hands = new (window as any).Hands({ locateFile: (file: string) => 'mediapipe/hands/' + file });
 
+        // 只识别单手、均衡档模型，兼顾精度与帧率
         hands.setOptions({
           maxNumHands: 1,
           modelComplexity: 1,
@@ -232,6 +250,7 @@ const HandController: React.FC<Props> = ({ onHandUpdate, showCamera }) => {
 
     loadMediaPipe();
 
+    // 卸载清理：停泵、关闭 wasm 会话，防止摄像头后台持续识别
     return () => {
       cancelled = true;
       if (pumpId !== null) window.clearInterval(pumpId);
@@ -239,9 +258,10 @@ const HandController: React.FC<Props> = ({ onHandUpdate, showCamera }) => {
     };
   }, [onHandUpdate, showCamera]);
 
-  if (!showCamera) return null;
+  if (!showCamera) return null; // 隐藏预览时识别仍运行（逻辑层与视图层解耦）
 
   return (
+    // 右下角固定悬浮层：可折叠的摄像头预览小窗 + 状态开关按钮
     <div className="fixed bottom-4 right-4 z-50 flex flex-col items-end gap-2">
 
         {/* Collapsible Video Container */}

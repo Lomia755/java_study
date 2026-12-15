@@ -1,3 +1,10 @@
+/**
+ * UI 覆盖层（DOM 层，浮在 3D 场景之上）
+ * 包含：标题/圣诞倒计时、回忆相册管理面板、「圣诞布置」设置面板
+ * （音乐/模式/粒子/装饰参数）、手势准星与底部操作提示
+ * 整体 pointer-events-none，仅交互控件开启 pointer-events-auto，
+ * 不阻塞下方 Canvas 的鼠标旋转/缩放
+ */
 import React, { useState, useRef, useEffect } from 'react';
 import { Music, Hand, Settings, X, Upload, Image as ImageIcon, Trash2, Plus, Volume2, Sparkles, Camera, Timer } from 'lucide-react';
 import { AppMode, Gesture, HandData, SceneConfig } from '../types';
@@ -20,7 +27,7 @@ interface Props {
   onToggleHandTracking: () => void;
 }
 
-/** 距离圣诞节的倒计时 */
+/** 距离圣诞节的倒计时：每秒刷新；已过今年 12/26 则顺延到明年 */
 const useChristmasCountdown = () => {
   const calc = () => {
     const now = new Date();
@@ -49,12 +56,13 @@ const UIOverlay: React.FC<Props> = ({
     onImageUpload, galleryImages, onRemoveImage, audioName, onAudioUpload,
     handTrackingEnabled, onToggleHandTracking
 }) => {
-  const [showSettings, setShowSettings] = useState(false);
-  const [showGallery, setShowGallery] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const audioInputRef = useRef<HTMLInputElement>(null);
+  const [showSettings, setShowSettings] = useState(false); // 设置面板开关
+  const [showGallery, setShowGallery] = useState(false);   // 相册面板开关
+  const fileInputRef = useRef<HTMLInputElement>(null);    // 隐藏的图片选择器
+  const audioInputRef = useRef<HTMLInputElement>(null);   // 隐藏的音乐选择器
   const countdown = useChristmasCountdown();
 
+  // 设置面板任意控件变化的统一入口（按 key 局部更新 SceneConfig）
   const handleConfigChange = (key: keyof SceneConfig, value: string | number) => {
     setConfig(prev => ({ ...prev, [key]: value }));
   };
@@ -66,7 +74,7 @@ const UIOverlay: React.FC<Props> = ({
 
       {/* Top Bar */}
       <div className="flex justify-between items-start pointer-events-auto">
-        {/* Title + Countdown */}
+        {/* Title + Countdown：标题区 + 倒计时 + 相册入口 */}
         <div className="flex flex-col items-start gap-4">
             <div>
                 <div className="flex items-center gap-3 mb-1">
@@ -79,7 +87,9 @@ const UIOverlay: React.FC<Props> = ({
                     Merry Christmas
                 </h1>
                 <p className="text-sm mt-2 tracking-[0.3em]" style={{ color: 'rgba(255,255,255,0.55)' }}>
-                    璀璨圣诞树 · 点亮冬日心愿
+                    {
+                        <br/>
+                        /*璀璨圣诞树 · 点亮冬日心愿*/}
                 </p>
                 {/* Countdown */}
                 <div className="flex items-center gap-2 mt-4">
@@ -101,7 +111,7 @@ const UIOverlay: React.FC<Props> = ({
                 </div>
             </div>
 
-            {/* Gallery Manager */}
+            {/* Gallery Manager：回忆相册管理（缩略图网格 + 上传 + 删除） */}
             <div className="relative">
                 <button
                     onClick={() => setShowGallery(!showGallery)}
@@ -160,7 +170,7 @@ const UIOverlay: React.FC<Props> = ({
             </div>
         </div>
 
-        {/* Right controls */}
+        {/* Right controls：当前模式/手势状态胶囊 + 手势开关 + 设置开关 */}
         <div className="flex flex-col items-end gap-2">
             <div className="backdrop-blur-md border px-3 py-2 rounded-xl flex items-center gap-4 text-xs"
                  style={{ background: 'rgba(10,14,30,0.6)', borderColor: 'rgba(255,217,138,0.25)', color: 'rgba(255,217,138,0.9)' }}>
@@ -168,6 +178,7 @@ const UIOverlay: React.FC<Props> = ({
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse inline-block"></span>
                     <span>{mode === AppMode.TREE ? '圣诞树模式' : '星光漂浮模式'}</span>
                 </div>
+                {/* 当前识别到的手势实时状态（仅开启手势追踪时展示） */}
                 {handTrackingEnabled && (
                     <>
                         <div className="w-px h-3" style={{ background: 'rgba(255,217,138,0.3)' }}></div>
@@ -182,7 +193,7 @@ const UIOverlay: React.FC<Props> = ({
             </div>
 
             <div className="flex gap-2">
-                {/* Hand tracking toggle */}
+                {/* Hand tracking toggle：摄像头手势开关（控制 App 侧 HandController 挂载） */}
                 <button
                     onClick={onToggleHandTracking}
                     className="p-2 rounded-xl border backdrop-blur-md transition-all flex items-center gap-2"
@@ -206,7 +217,7 @@ const UIOverlay: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Settings Panel */}
+      {/* Settings Panel：「圣诞布置」面板 —— 音乐/展示模式/粒子/装饰可调 */}
       {showSettings && (
           <div className="absolute top-28 right-6 w-80 rounded-2xl p-5 pointer-events-auto backdrop-blur-xl transition-all animate-in fade-in slide-in-from-right-10 overflow-y-auto max-h-[70vh] custom-scrollbar"
                style={{ background: 'rgba(10,14,30,0.9)', border: '1px solid rgba(255,217,138,0.3)', boxShadow: '0 12px 40px rgba(0,0,0,0.6)' }}>
@@ -219,7 +230,7 @@ const UIOverlay: React.FC<Props> = ({
 
               <div className="space-y-6">
 
-                  {/* Music */}
+                  {/* Music：播放/暂停 + 当前曲目 + 本地音乐上传 */}
                   <div className="space-y-3">
                       <div className="text-xs tracking-widest font-semibold pb-1 border-b" style={{ color: 'rgba(255,255,255,0.5)', borderColor: 'rgba(255,255,255,0.08)' }}>圣诞音乐</div>
                       <button
@@ -257,7 +268,7 @@ const UIOverlay: React.FC<Props> = ({
                       </div>
                   </div>
 
-                  {/* Mode */}
+                  {/* Mode：圣诞树 / 星光漂浮 两种形态切换 */}
                   <div className="space-y-3">
                       <div className="text-xs tracking-widest font-semibold pb-1 border-b" style={{ color: 'rgba(255,255,255,0.5)', borderColor: 'rgba(255,255,255,0.08)' }}>展示模式</div>
                       <div className="flex gap-2">
@@ -282,7 +293,7 @@ const UIOverlay: React.FC<Props> = ({
                       </div>
                   </div>
 
-                  {/* Particles */}
+                  {/* Particles：粒子数量滑条 + 主/点缀色拾色器 */}
                   <div className="space-y-3">
                       <div className="text-xs tracking-widest font-semibold pb-1 border-b" style={{ color: 'rgba(255,255,255,0.5)', borderColor: 'rgba(255,255,255,0.08)' }}>星光粒子</div>
                       <div className="space-y-2">
@@ -321,7 +332,7 @@ const UIOverlay: React.FC<Props> = ({
                       </div>
                   </div>
 
-                  {/* Ornaments */}
+                  {/* Ornaments：礼盒/彩球数量与三色拾色器 */}
                   <div className="space-y-3">
                       <div className="text-xs tracking-widest font-semibold pb-1 border-b" style={{ color: 'rgba(255,255,255,0.5)', borderColor: 'rgba(255,255,255,0.08)' }}>礼物盒与彩球</div>
                       <div className="space-y-2">
@@ -386,6 +397,8 @@ const UIOverlay: React.FC<Props> = ({
       )}
 
       {/* Center Reticle (Custom Cursor) */}
+      {/* 自定义准星：跟随手部/鼠标坐标，按手势变形（捏合收紧变红、
+          张开虚线旋转圈），指针位置由 handData 百分比定位 */}
       {handData.isPresent && (
         <div
             className="absolute pointer-events-none transition-all duration-75 ease-out"
@@ -420,7 +433,7 @@ const UIOverlay: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Bottom hint bar */}
+      {/* Bottom hint bar：操作引导（纯展示，不拦截事件） */}
       <div className="flex items-end justify-center pointer-events-none w-full">
         <div className="px-5 py-2 rounded-full backdrop-blur-md text-[11px] tracking-[0.25em] border"
              style={{ background: 'rgba(10,14,30,0.5)', borderColor: 'rgba(255,255,255,0.1)', color: 'rgba(255,255,255,0.45)' }}>

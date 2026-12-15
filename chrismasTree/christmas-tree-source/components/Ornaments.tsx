@@ -1,3 +1,9 @@
+/**
+ * 礼物盒与彩球装饰
+ * 与 ParticleTree 同构：预计算树形/随机/爆炸三套位置，
+ * 用两个 InstancedMesh（方块=礼盒、球体=彩球）逐帧插值，
+ * 同样响应模式切换、手势绽放与音乐节拍缩放
+ */
 import React, { useLayoutEffect, useRef, useMemo } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
@@ -16,11 +22,13 @@ interface Props {
 }
 
 const Ornaments: React.FC<Props> = ({ mode, audioData, handData, boxCount, bellCount, boxColor1, boxColor2, bellColor }) => {
-  const boxMeshRef = useRef<THREE.InstancedMesh>(null);
-  const sphereMeshRef = useRef<THREE.InstancedMesh>(null);
-  const dummy = useMemo(() => new THREE.Object3D(), []);
+  const boxMeshRef = useRef<THREE.InstancedMesh>(null);      // 礼盒（立方体实例）
+  const sphereMeshRef = useRef<THREE.InstancedMesh>(null);    // 彩球（球体实例）
+  const dummy = useMemo(() => new THREE.Object3D(), []);      // 矩阵计算复用对象
 
   // Pre-calculate positions and vectors for Boxes
+  // 礼盒静态数据：圆锥内树形位置（半径 60%~120% 散布）、漂浮位、爆炸方向、
+  // 双色 50/50 分配（type）、随机尺寸与初始旋转
   const boxes = useMemo(() => {
     return Array.from({ length: boxCount }).map(() => {
         // Tree Position
@@ -59,6 +67,7 @@ const Ornaments: React.FC<Props> = ({ mode, audioData, handData, boxCount, bellC
   }, [boxCount]);
 
   // Pre-calculate positions and vectors for Spheres (Bells)
+  // 彩球静态数据：布局规则与礼盒一致，额外预置当前坐标用于 lerp 过渡
   const spheres = useMemo(() => {
     return Array.from({ length: bellCount }).map(() => {
         // Tree Position
@@ -94,6 +103,7 @@ const Ornaments: React.FC<Props> = ({ mode, audioData, handData, boxCount, bellC
   }, [bellCount]);
 
   // Initialize Colors
+  // 把颜色写入实例属性（礼盒双色按 type 分配，彩球统一色）
   useLayoutEffect(() => {
     if (boxMeshRef.current) {
         boxes.forEach((data, i) => {
@@ -113,15 +123,17 @@ const Ornaments: React.FC<Props> = ({ mode, audioData, handData, boxCount, bellC
     }
   }, [spheres, bellColor]);
 
+  // 每帧：逐实例计算目标位置（模式/绽放叠加）→ lerp 趋近 → 写入矩阵
   useFrame((state, delta) => {
     const beat = audioData.averageFrequency / 255;
     // UPDATE: Shatter on OPEN or PINCH
+    // 与 ParticleTree 相同的绽放判定，保证树体与装饰同步散开
     const isShattering = handData.gesture === Gesture.OPEN || handData.gesture === Gesture.PINCH;
     const diffusionCoef = 10;
     const speed = isShattering ? 4 * delta : 2 * delta;
     const time = state.clock.getElapsedTime();
 
-    // Update Boxes
+    // Update Boxes：位置 lerp + 缓慢自转 + 节拍缩放
     if (boxMeshRef.current) {
         boxes.forEach((data, i) => {
             let targetX, targetY, targetZ;
@@ -167,7 +179,7 @@ const Ornaments: React.FC<Props> = ({ mode, audioData, handData, boxCount, bellC
         boxMeshRef.current.instanceMatrix.needsUpdate = true;
     }
 
-    // Update Spheres
+    // Update Spheres：同上，但仅绕 Y 轴自转（球体无可见朝向差异）
     if (sphereMeshRef.current) {
         spheres.forEach((data, i) => {
              let targetX, targetY, targetZ;
@@ -215,7 +227,7 @@ const Ornaments: React.FC<Props> = ({ mode, audioData, handData, boxCount, bellC
 
   return (
     <group>
-        {/* Gift Boxes */}
+        {/* Gift Boxes：金属质感方块，key 随数量重建实例缓冲 */}
         <instancedMesh key={`boxes-${boxCount}`} ref={boxMeshRef} args={[undefined, undefined, boxCount]}>
             <boxGeometry args={[1, 1, 1]} />
             <meshStandardMaterial 
@@ -225,7 +237,7 @@ const Ornaments: React.FC<Props> = ({ mode, audioData, handData, boxCount, bellC
             />
         </instancedMesh>
 
-        {/* Bells (Spheres) */}
+        {/* Bells (Spheres)：全金属反射的金色小球 */}
         <instancedMesh key={`spheres-${bellCount}`} ref={sphereMeshRef} args={[undefined, undefined, bellCount]}>
             <sphereGeometry args={[0.6, 16, 16]} />
             <meshStandardMaterial 

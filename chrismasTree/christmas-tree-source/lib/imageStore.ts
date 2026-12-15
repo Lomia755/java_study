@@ -4,6 +4,7 @@
  * 注意：按浏览器 + 设备隔离，清理浏览器数据会删除照片。
  */
 
+/** 单张持久化照片：唯一 id（同时作为对象仓键）+ 文件名 + 二进制内容 */
 export interface StoredImage {
   id: string;
   name: string;
@@ -14,6 +15,7 @@ const DB_NAME = 'christmas-tree';
 const STORE = 'gallery';
 const VERSION = 1;
 
+// 打开（或首次创建）数据库；升级时补建对象仓库
 function openDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, VERSION);
@@ -27,6 +29,7 @@ function openDB(): Promise<IDBDatabase> {
   });
 }
 
+/** 保存/覆盖一张照片（put 按 id 幂等） */
 export async function saveImage(img: StoredImage): Promise<void> {
   const db = await openDB();
   return new Promise((resolve, reject) => {
@@ -37,6 +40,7 @@ export async function saveImage(img: StoredImage): Promise<void> {
   });
 }
 
+/** 按 id 删除照片 */
 export async function deleteImage(id: string): Promise<void> {
   const db = await openDB();
   return new Promise((resolve, reject) => {
@@ -47,6 +51,7 @@ export async function deleteImage(id: string): Promise<void> {
   });
 }
 
+/** 启动时读取全部已存照片（按插入顺序） */
 export async function loadImages(): Promise<StoredImage[]> {
   const db = await openDB();
   return new Promise((resolve, reject) => {

@@ -1,3 +1,9 @@
+/**
+ * 3D 主场景（R3F Canvas 入口）
+ * 负责：相机/灯光/环境/后期处理配置，并组合树体、装饰、相册、
+ * 雪地、降雪、星空等子组件；每帧接收 App 下发的 audioData/handData
+ * 驱动场景动效
+ */
 import React, { useState, useRef } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { OrbitControls, Stars, Environment, Lightformer } from '@react-three/drei';
@@ -20,10 +26,12 @@ interface Props {
   images: string[];
 }
 
+// 旋转组：承载树体/装饰/相册，TREE 模式下绕 Y 轴缓慢自转
 const SceneContent: React.FC<Props & { setHovered: (h: boolean) => void }> = ({ mode, audioData, handData, setHovered, config, images }) => {
     const rotationGroup = useRef<THREE.Group>(null);
 
     useFrame((state, delta) => {
+        // 圣诞树模式下整棵「树」匀速自转（漂浮模式不转，便于自由观察）
         if (rotationGroup.current && mode === AppMode.TREE) {
              rotationGroup.current.rotation.y += delta * 0.12;
         }
@@ -56,12 +64,14 @@ const SceneContent: React.FC<Props & { setHovered: (h: boolean) => void }> = ({ 
 }
 
 const Experience: React.FC<Props> = ({ mode, audioData, handData, config, images }) => {
+  // hovered：照片被射线拾取时为 true（目前仅作状态标记，可扩展光标样式）
   const [hovered, setHovered] = useState(false);
 
   // 轻量模式：跳过辉光后处理、减少雪花数量
   const lite = new URLSearchParams(window.location.search).has('lite');
 
   // Convert hand 2D [0,1] to normalized device coordinates [-1, 1] for cursor
+  // 把手部/鼠标的 0~1 屏幕坐标换算成 NDC（[-1,1]），用于定位 3D 光标准环
   const cursorX = (handData.x * 2) - 1;
   const cursorY = -(handData.y * 2) + 1;
 
@@ -73,6 +83,7 @@ const Experience: React.FC<Props> = ({ mode, audioData, handData, config, images
             dpr={[1, 2]}
         >
             <color attach="background" args={[COLOR_PALETTE.bg]} />
+            {/* 雾效：与背景同色，远处物体淡化营造夜色纵深 */}
             <fog attach="fog" args={[COLOR_PALETTE.bg, 14, 55]} />
 
             <ambientLight intensity={0.4} />
@@ -81,6 +92,8 @@ const Experience: React.FC<Props> = ({ mode, audioData, handData, config, images
             <pointLight position={[10, 4, 10]} intensity={12} distance={40} decay={2} color="#ff9d6b" />
 
             {/* Procedural environment for metallic reflections — no network fetch needed */}
+            {/* 程序化环境贴图（Lightformer 拼出暖/冷光源），让礼盒、彩球
+                产生金属反射，无需联网加载 HDR 贴图 */}
             <Environment resolution={256}>
                 <group>
                     {/* Warm key light */}
@@ -94,23 +107,29 @@ const Experience: React.FC<Props> = ({ mode, audioData, handData, config, images
                 </group>
             </Environment>
 
+            {/* 场景整体偏转 45°，让开场视角更有层次感 */}
             <group rotation={[0, -Math.PI / 4, 0]}>
                 <SceneContent mode={mode} audioData={audioData} handData={handData} setHovered={setHovered} config={config} images={images} />
             </group>
 
+            {/* 雪地 + 树根光晕 + 树干 */}
             <Ground />
+            {/* 降雪（轻量模式减半） */}
             <Snowfall count={lite ? 400 : 1400} />
 
             <Stars radius={110} depth={50} count={lite ? 1500 : 4000} factor={3.5} saturation={0} fade speed={0.6} />
 
             {/* Post Processing */}
+            {/* 后期处理：辉光+Bloom 暗角；轻量模式跳过以保帧率 */}
+            {/* 库升级到 v3 后 disableNormalPass 改为 enableNormalPass（默认即关，此处显式声明意图） */}
             {!lite && (
-                <EffectComposer disableNormalPass>
+                <EffectComposer enableNormalPass={false}>
                     <Bloom luminanceThreshold={0.3} mipmapBlur intensity={0.85} radius={0.65} />
                     <Vignette eskil={false} offset={0.18} darkness={0.85} />
                 </EffectComposer>
             )}
 
+            {/* 鼠标交互：仅缩放+旋转，禁止平移，限制俯仰角不穿地 */}
             <OrbitControls
                 enableZoom={true}
                 enablePan={false}
@@ -122,6 +141,7 @@ const Experience: React.FC<Props> = ({ mode, audioData, handData, config, images
             />
 
             {/* 3D Cursor Helper */}
+            {/* 手部/鼠标存在时在世界坐标中渲染光标准环，捏合时变红 */}
             {handData.isPresent && (
                 <mesh position={[cursorX * 10, cursorY * 10, 5]}>
                     <ringGeometry args={[0.1, 0.12, 32]} />

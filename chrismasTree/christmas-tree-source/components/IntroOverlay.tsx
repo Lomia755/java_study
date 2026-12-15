@@ -14,10 +14,10 @@ interface Props {
  */
 
 const TAU = 2 * Math.PI;
-const TREE_HEIGHT = 453;
-const ASSEMBLED = 4.4;
-const HOLD_SECONDS = 1.7;
-const FADE_MS = 1300;
+const TREE_HEIGHT = 453;     // 开场 2D 树的虚拟高度（像素单位，随屏幕缩放）
+const ASSEMBLED = 4.4;       // 汇聚完成时间点（秒）
+const HOLD_SECONDS = 1.7;    // 成型后停留时长，到时自动淡出
+const FADE_MS = 1300;        // 淡出动画时长，与 CSS duration 一致
 
 // 金色冬日配色（由深金到暖白）
 const palette = [
@@ -31,6 +31,8 @@ const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 const ease = (v: number) => v * v * (3 - 2 * v);
 const smooth = (a: number, b: number, x: number) => ease(clamp((x - a) / (b - a)));
 
+// 固定种子的线性同余随机数：保证每次打开的粒子分布完全一致，
+// 且与全局 Math.random 隔离（后续所有粒子生成均用它）
 let randomState = 1225;
 function random() {
   randomState = (Math.imul(randomState, 1664525) + 1013904223) >>> 0;
@@ -46,6 +48,7 @@ const choose = (weights: number[]) => {
   return weights.length - 1;
 };
 
+// 树体半径函数：分层锯齿（11 层枝叶）+ 高频抖动，营造层叠枝干的轮廓
 const BRANCH_TIERS = 11;
 const WRAP_TURNS = 4.25;
 const WRAP_OFFSET = .42;
@@ -87,6 +90,8 @@ function addTreePoint(angle: number, radius: number, y: number, kind: number, br
     lift: (random() - .51) * 580
   });
 }
+
+// ---- 以下四段在模块加载时一次性预生成树体粒子（共 ~1.8 万颗）----
 
 // 深色内部层次，把雪的层次连成整体树冠
 for (let i = 0; i < 3540; i++) {
@@ -140,6 +145,8 @@ for (let i = 0; i < 1410; i++) {
     choose([.025, .106, .214, .333, .322]));
 }
 
+// 背景星空、地面尘埃环、叠加雪花、丝带闪光：均为静态参数表，
+// 每帧只按时间计算位置，不再重新随机
 const stars = Array.from({ length: 275 }, () => ({
   x: random(), y: random(), phase: random() * TAU,
   size: .52 + Math.pow(random(), 5) * 1.65,
@@ -173,10 +180,10 @@ const glints = Array.from({ length: 39 }, () => ({
 
 const IntroOverlay: React.FC<Props> = ({ onFinished, soundBlocked }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const dismissRef = useRef<() => void>(() => {});
-  const [fading, setFading] = useState(false);
-  const [hintVisible, setHintVisible] = useState(false);
-  const finishedRef = useRef(false);
+  const dismissRef = useRef<() => void>(() => {});  // 供跳过按钮调用（effect 内部函数）
+  const [fading, setFading] = useState(false);      // 淡出中（触发 CSS 透明度过渡）
+  const [hintVisible, setHintVisible] = useState(false); // 「点击进入」提示是否展示
+  const finishedRef = useRef(false);                // 防重复回调 onFinished
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -199,6 +206,7 @@ const IntroOverlay: React.FC<Props> = ({ onFinished, soundBlocked }) => {
     let width = 0, height = 0, ratio = 1, compact = false;
     let centerX = 0, baseY = 0, scale = 1, verticalScale = 1;
     let background: HTMLCanvasElement | null = null;
+    // 播放头：动画时间轴（秒）；偏好减少动效时直接跳到成型帧
     let playhead = reducedMotion.matches ? ASSEMBLED : 0;
     let lastTime = 0;
     let frame = 0;
@@ -206,6 +214,8 @@ const IntroOverlay: React.FC<Props> = ({ onFinished, soundBlocked }) => {
     let dismissed = false;
     let hintTimer = 0;
 
+    // 将粒子按「颜色×不透明度档位」分桶批量绘制，大幅减少
+    // fillStyle 切换次数（性能优化核心）
     function point(x: number, y: number, size: number, opacity: number, tint: number) {
       if (opacity < .033 || x < -15 || x > width + 15 || y < -15 || y > height + 15) return;
       const step = opacitySteps[Math.min(256, Math.round(opacity * 256))];
@@ -225,6 +235,8 @@ const IntroOverlay: React.FC<Props> = ({ onFinished, soundBlocked }) => {
       }
     }
 
+    // 预渲染径向渐变光斑 sprite（96px），绘制时直接 drawImage，
+    // 避免每帧重建渐变
     function makeGlow(tint: number) {
       const layer = document.createElement('canvas');
       layer.width = layer.height = 96;
@@ -254,6 +266,8 @@ const IntroOverlay: React.FC<Props> = ({ onFinished, soundBlocked }) => {
       brush.restore();
     }
 
+    // 预渲染离线背景层（夜空渐变 + 暖金光晕 + 斜射光束），仅在 resize
+    // 时绘制一次，每帧直接贴图，节省大量绘制开销
     function resize() {
       width = canvas.clientWidth;
       height = canvas.clientHeight;
@@ -307,6 +321,7 @@ const IntroOverlay: React.FC<Props> = ({ onFinished, soundBlocked }) => {
     }
 
     // 带轻微倾斜的透视投影，展现螺旋丝带的纵深
+    // 简单针孔投影：按深度因子 factor 缩放屏幕尺寸，近大远小
     const projection = { x: 0, y: 0, depth: 1 };
     function project(x: number, y: number, z: number) {
       const cameraDepth = .9922 * z - .125 * (y - 220);
@@ -336,6 +351,8 @@ const IntroOverlay: React.FC<Props> = ({ onFinished, soundBlocked }) => {
       ctx.globalAlpha = 1;
     }
 
+    // 绘制分层（均基于 playhead 时间轴控制出现时机）：
+    // 星空/流星 → 地面尘埃环 → 树体粒子（含汇聚动画）→ 丝带闪光 → 顶星
     function drawStars(time: number, unit: number) {
       for (const star of stars) {
         const x = star.x * width + driftX * .18;
@@ -398,6 +415,8 @@ const IntroOverlay: React.FC<Props> = ({ onFinished, soundBlocked }) => {
       }
     }
 
+    // 丝带：分前/后半两段绘制（按 z 正负分隔），后半暗、前半亮，
+    // 叠加 4 层描边模拟发光；未完全揭示时尾端带亮点
     function drawRibbon(time: number, unit: number, spin: number) {
       const reveal = smooth(1.24, 3.85, time);
       if (reveal === 0) return;
@@ -479,6 +498,8 @@ const IntroOverlay: React.FC<Props> = ({ onFinished, soundBlocked }) => {
         let altitude = flake.y + pulse * (flake.kind >= 2 ? .72 : 1.4);
         let reveal = 1;
 
+        // 汇聚动画：每颗粒子从外围轨道（orbit）按自身延迟渐进归位
+        // （arrival 0→1），归位前叠加绕树旋转与高度下落
         if (assembling) {
           const delay = clamp(flake.y / TREE_HEIGHT) * .97 + flake.delay;
           const arrival = smooth(delay, delay + 2.21, time);
@@ -562,6 +583,7 @@ const IntroOverlay: React.FC<Props> = ({ onFinished, soundBlocked }) => {
       paintPoints();
     }
 
+    // 主渲染：背景→加法混合叠加各层发光内容（lighter 让光斑自然叠加）
     function render() {
       if (!background) return;
       const unit = clamp(scale, .62, 1.46);
@@ -576,6 +598,7 @@ const IntroOverlay: React.FC<Props> = ({ onFinished, soundBlocked }) => {
       ctx.globalCompositeOperation = 'source-over';
     }
 
+    // 结束流程：淡出遮罩 → FADE_MS 后回调 onFinished（防重复）
     function dismiss() {
       if (dismissed) return;
       dismissed = true;
@@ -589,6 +612,8 @@ const IntroOverlay: React.FC<Props> = ({ onFinished, soundBlocked }) => {
     }
     dismissRef.current = dismiss;
 
+    // 逐帧循环：推进时间轴 + 鼠标视差平滑跟随（指数衰减），
+    // 页面隐藏时暂停，成型停留后自动 dismiss
     function tick(now: number) {
       frame = 0;
       if (document.hidden) return;
@@ -688,7 +713,7 @@ const IntroOverlay: React.FC<Props> = ({ onFinished, soundBlocked }) => {
               color: '#fff4dd',
               textShadow: '0 2px 9px #17100a, 0 0 28px rgba(255,205,110,0.38)'
             }}>
-          Merry Christmas
+          Merry Christmas ZL
         </h1>
         <p className="m-0 mt-1.5"
            style={{
@@ -698,7 +723,7 @@ const IntroOverlay: React.FC<Props> = ({ onFinished, soundBlocked }) => {
              lineHeight: 1.65,
              textShadow: '0 2px 8px #070b18'
            }}>
-          愿今夜的星光，落在你身旁。
+          {/*愿今夜的星光，落在你身旁。*/}
         </p>
         <p className={`m-0 mt-3 text-[11px] tracking-[.3em] text-amber-200/70 transition-opacity duration-700 ${hintVisible ? 'opacity-100 shimmer' : 'opacity-0'}`}>
           {soundBlocked ? '🔇 浏览器拦截了自动发声 · 点击任意处进入并开启音乐' : '点击任意处 · 进入璀璨圣诞树'}

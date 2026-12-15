@@ -1,3 +1,13 @@
+/**
+ * 应用根组件：集中管理全局状态并向各子组件分发
+ *
+ * 状态中枢职责：
+ * - 展示模式（圣诞树/星光漂浮）、场景配置（粒子数量、颜色等）
+ * - 手势数据 handData：由 HandController（摄像头）或鼠标回退逻辑写入，
+ *   供 3D 场景（Experience）与 UI 层共享
+ * - 音频数据 audioData：由 AudioHandler 每帧写入，驱动场景随音乐律动
+ * - 相册：用户上传照片（持久化到 IndexedDB）+ 内置示例图
+ */
 import React, { useState, Suspense, useEffect, useMemo } from 'react';
 import { AppMode, Gesture, HandData, AudioData, SceneConfig } from './types';
 import Experience from './components/Experience';
@@ -8,7 +18,9 @@ import IntroOverlay from './components/IntroOverlay';
 import { PARTICLE_COUNT, COLOR_PALETTE, GALLERY_IMAGES } from './constants';
 import { saveImage, deleteImage, loadImages } from './lib/imageStore';
 
+// 默认背景音乐（位于 public/audio/，构建时原样复制到产物）
 const DEFAULT_AUDIO = "audio/christmas-by-ikson.mp3";
+// localStorage 键：记录被用户删除的内置示例图，刷新后仍不显示
 const REMOVED_DEFAULTS_KEY = 'ct_removed_defaults';
 
 /** 轻量模式：?lite=1 时降低粒子与后处理开销，适配低性能设备 */
@@ -71,6 +83,7 @@ const App: React.FC = () => {
   });
 
   // Lifted state for audio and hands to share between Canvas and UI
+  // 手势与音频状态提升到 App，让 3D 场景和 UI 层都能订阅同一份数据
   const [handData, setHandData] = useState<HandData>({
     x: 0.5,
     y: 0.5,
@@ -120,6 +133,8 @@ const App: React.FC = () => {
     return () => clearInterval(id);
   }, []);
 
+  // 鼠标回退方案：未开启手势识别时，用鼠标位置/按键模拟 HandData，
+  // 保证无摄像头用户也能体验「绽放」交互
   // Mouse fallback if hand is not present or just for non-camera users
   const handleMouseMove = (e: React.MouseEvent) => {
     if (handData.isPresent && handTrackingEnabled) return; // Priority to camera
@@ -141,6 +156,7 @@ const App: React.FC = () => {
     setHandData(prev => ({ ...prev, isPresent: false, gesture: Gesture.IDLE }));
   }
 
+  // 照片上传：过滤非图片文件 → 持久化到 IndexedDB → 生成临时 ObjectURL 展示
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
       const files = Array.from(e.target.files).filter(f => f.type.startsWith('image/'));
@@ -156,6 +172,8 @@ const App: React.FC = () => {
     e.target.value = '';
   };
 
+  // 删除照片：用户照片走 IndexedDB 删除 + 释放 ObjectURL；
+  // 内置示例图无法真删，只记录到「已删除列表」持久隐藏
   const handleRemoveImage = (url: string) => {
     const item = userImages.find(u => u.url === url);
     if (item) {
@@ -173,6 +191,7 @@ const App: React.FC = () => {
     }
   };
 
+  // 替换背景音乐：本地文件转 ObjectURL，切换后立即播放
   const handleAudioUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
         const file = e.target.files[0];

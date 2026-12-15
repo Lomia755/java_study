@@ -1,3 +1,9 @@
+/**
+ * 音频处理器（无 UI，纯逻辑组件）
+ * 职责：播放背景音乐（HTMLAudio）+ Web Audio Analyser 每帧提取频谱，
+ * 通过 onAudioUpdate 回传给 App 驱动场景律动；
+ * 并处理浏览器自动播放限制（静音降级 + 首次交互解锁）
+ */
 import React, { useEffect, useRef } from 'react';
 import { AudioData } from '../types';
 
@@ -10,13 +16,15 @@ interface Props {
 }
 
 const AudioHandler: React.FC<Props> = ({ isPlaying, audioUrl, onAudioUpdate, onAutoplayBlocked }) => {
+  // AudioContext 链路：MediaElementSource → Analyser → Destination
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const sourceRef = useRef<MediaElementAudioSourceNode | null>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const rafRef = useRef<number | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);   // 原生播放元素
+  const rafRef = useRef<number | null>(null);               // 频谱采样动画帧
 
   // Initialize Audio Element once
+  // 全局只创建一个 Audio 元素；换曲目只改 src
   useEffect(() => {
      if (!audioRef.current) {
          audioRef.current = new Audio();
@@ -34,6 +42,7 @@ const AudioHandler: React.FC<Props> = ({ isPlaying, audioUrl, onAudioUpdate, onA
 
   // 首次用户交互（点击/触摸）后：恢复声音并唤醒 AudioContext；
   // 仅当用户意图是「播放中」而播放尚未启动时，才尝试启动
+  // 解锁策略：先尝试有声播放，失败再退回静音播放
   useEffect(() => {
     const unlock = () => {
       const audio = audioRef.current;
@@ -57,6 +66,7 @@ const AudioHandler: React.FC<Props> = ({ isPlaying, audioUrl, onAudioUpdate, onA
   }, []);
 
   // Handle URL updates
+  // 换曲：保留原播放状态，新源加载后尽量无缝续播
   useEffect(() => {
      if (audioRef.current && audioUrl) {
          const wasPlaying = !audioRef.current.paused;
@@ -68,6 +78,8 @@ const AudioHandler: React.FC<Props> = ({ isPlaying, audioUrl, onAudioUpdate, onA
   }, [audioUrl]);
 
   // Handle Play/Pause and Context creation
+  // 播放/暂停主逻辑：首次播放时才创建 AudioContext（浏览器要求），
+  // 并在播放期间每帧采样频谱回传
   useEffect(() => {
     if(!audioRef.current) return;
 
@@ -77,6 +89,7 @@ const AudioHandler: React.FC<Props> = ({ isPlaying, audioUrl, onAudioUpdate, onA
             const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
             audioContextRef.current = new AudioContextClass();
             analyserRef.current = audioContextRef.current.createAnalyser();
+            // fftSize=256 → 128 个频段，对实时性足够了
             analyserRef.current.fftSize = 256;
             
             sourceRef.current = audioContextRef.current.createMediaElementSource(audioRef.current);
@@ -98,6 +111,7 @@ const AudioHandler: React.FC<Props> = ({ isPlaying, audioUrl, onAudioUpdate, onA
             playPromise.catch((error: any) => {
                 console.warn("Audio autoplay prevented or failed:", error);
                 // 浏览器禁止有声自动播放 → 降级为静音播放，首次点击后恢复声音
+                // （通知 UI 展示「点击开声」提示）
                 if (error && error.name === 'NotAllowedError' && !audioRef.current!.muted) {
                     onAutoplayBlocked?.();
                     audioRef.current!.muted = true;
@@ -107,6 +121,8 @@ const AudioHandler: React.FC<Props> = ({ isPlaying, audioUrl, onAudioUpdate, onA
             });
         }
 
+        // 频谱采样循环：每帧读取频段能量，算均值作为「节拍强度」回传
+        // （onAudioUpdate 会触发 App 重渲染，从而驱动 3D 场景每帧更新）
         const update = () => {
             if (analyserRef.current) {
                 const dataArray = new Uint8Array(analyserRef.current.frequencyBinCount);
@@ -128,6 +144,7 @@ const AudioHandler: React.FC<Props> = ({ isPlaying, audioUrl, onAudioUpdate, onA
         };
         update();
     } else {
+        // 暂停：停止播放并终止采样循环（场景停止律动）
         audioRef.current.pause();
         if(rafRef.current) cancelAnimationFrame(rafRef.current);
     }
