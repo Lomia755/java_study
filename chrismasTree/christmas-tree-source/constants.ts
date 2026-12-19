@@ -54,4 +54,11 @@ export const GALLERY_IMAGES = [
   'gallery/d7ba244288d3a1405dc1175251238f9a.jpg',
   'gallery/e66188149ccb90b805ec5f6b535a37dd.jpg',
   'gallery/f916298808ce75ec7ae5bbd8f0be792a.jpg',
+  'gallery/847be15356d63485be54170d7cca96a0.jpg',
+  'gallery/80e4439175f36949ce5b0e75a8c99bb9.jpg',
+  'gallery/21a5d847b4ae8b1f9247dc862def7bdf.jpg',
+  'gallery/3df2dcbecc87ed43b1261b86e411a911.jpg',
+  'gallery/ccc322b69e523acac1b11b99cadb9d37.jpg',
+  'gallery/e56f047b001e1884c6c87712eb791b5e.jpg',
+  'gallery/150dbf062f490b248ff69acb9eb8d56e.jpg',
 ];
